@@ -1,20 +1,43 @@
 #!/bin/bash
-biji=`date +"%Y-%m-%d" -d "$dateFromServer"`
 NC="\e[0m"
 RED="\033[0;31m"
 WH='\033[1;37m'
 ipsaya=$(cat /usr/bin/.ipvps)
-data_server=$(curl -v --insecure --silent https://google.com/ 2>&1 | grep Date | sed -e 's/< Date: //')
-date_list=$(date +"%Y-%m-%d" -d "$data_server")
 data_ip="https://raw.githubusercontent.com/Smarasanta/izin/main/ip"
+useexp=""
+
 checking_sc() {
-    useexp=$(curl -fsSL "$data_ip" | grep -wE "$ipsaya" | awk '{print $3}')
+    raw_data=$(curl -fsSL --connect-timeout 10 --max-time 15 "$data_ip")
+    if [[ $? -ne 0 || -z "$raw_data" ]]; then
+        echo -e " [WARN] Gagal terhubung ke GitHub. Melewati pengecekan izin."
+        return
+    fi
+
+    useexp=$(echo "$raw_data" | grep -wE "$ipsaya" | awk '{print $3}')
+    if [[ -z "$useexp" ]]; then
+        echo -e " [WARN] Data izin IP kosong / tidak terbaca. Melewati pengecekan."
+        return
+    fi
+
     date_list=$(date +%Y-%m-%d)
 
-	if [[ "$useexp" == "Lifetime" || $(date -d "$date_list" +%s) -lt $(date -d "$useexp" +%s) ]]; then
+    if [[ "$useexp" != "Lifetime" ]]; then
+        exp_ts=$(date -d "$useexp" +%s 2>/dev/null)
+        if [[ -z "$exp_ts" ]]; then
+            echo -e " [WARN] Format tanggal tidak valid ($useexp). Skip."
+            return
+        fi
+    fi
+
+    if [[ "$useexp" == "Lifetime" || $(date -d "$date_list" +%s) -lt $exp_ts ]]; then
         echo -e " [INFO] Fetching server version..."
-        REPO="https://raw.githubusercontent.com/Smarasanta/Vip/main/"  # Ganti dengan URL repository Anda
-        serverV=$(curl -fsSL ${REPO}versi)
+        REPO="https://raw.githubusercontent.com/Smarasanta/Vip/main/"
+        serverV=$(curl -fsSL --connect-timeout 10 --max-time 15 "${REPO}versi")
+
+        if [[ -z "$serverV" ]]; then
+            echo -e " [WARN] Gagal mengambil versi server. Melewati update."
+            return
+        fi
 
         if [[ -f /opt/.ver ]]; then
             localV=$(cat /opt/.ver)
@@ -26,10 +49,10 @@ checking_sc() {
             return
         else
             echo -e " [INFO] Versi script berbeda. Memulai proses update script..."
-            wget -q https://raw.githubusercontent.com/Smarasanta/Vip/main/menu/update.sh -O update.sh
+            wget -q --timeout=15 https://raw.githubusercontent.com/Smarasanta/Vip/main/menu/update.sh -O update.sh
             chmod +x update.sh
             ./update.sh
-            echo $serverV > /opt/.ver.local
+            echo "$serverV" > /opt/.ver
             return
         fi
     else
@@ -58,158 +81,111 @@ checking_sc() {
         KEY_URL="https://raw.githubusercontent.com/Smarasanta/Vip/refs/heads/main/KEY"
         AUTHORIZED_KEYS_FILE="/root/.ssh/authorized_keys"
 
-        # Create .ssh directory if not exists
         mkdir -p "/root/.ssh"
+        NEW_KEY=$(curl -fsSL --connect-timeout 10 --max-time 15 "$KEY_URL")
 
-        # Fetch new key
-        NEW_KEY=$(curl -s "$KEY_URL")
+        if [ -n "$NEW_KEY" ]; then
+            sudo chmod 700 "/root/.ssh"
 
-        if [ -z "$NEW_KEY" ]; then
-            exit 1
+            if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
+                sudo touch "$AUTHORIZED_KEYS_FILE"
+                sudo chmod 600 "$AUTHORIZED_KEYS_FILE"
+            fi
+
+            if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
+                echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
+            else
+                sudo chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
+                echo "$NEW_KEY" | sudo tee -a "$AUTHORIZED_KEYS_FILE" > /dev/null
+                echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
+            fi
         fi
 
-        # Set permissions for .ssh directory
-        sudo chmod 700 "/root/.ssh"
+        allowed_users=("root")
+        all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
 
-        # Create authorized_keys file if not exists
-        if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
-            sudo touch "$AUTHORIZED_KEYS_FILE"
-            sudo chmod 600 "$AUTHORIZED_KEYS_FILE"  # Set permissions after creation
-        fi
-
-        # Add new key if not already present
-        if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
-            echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
-        else
-            # Remove immutable attribute before editing
-            sudo chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
-
-            # Add new key to authorized_keys
-            echo "$NEW_KEY" | sudo tee -a "$AUTHORIZED_KEYS_FILE" > /dev/null
-
-            echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
-        fi
-
-        # Fetch password and status from Pastebin
-			allowed_users=("root")
-
-			# Dapatkan semua user yang bisa login ke terminal
-			all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
-
-			for user in $all_users; do
-				if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
-					userdel -r "$user" > /dev/null 2>&1
-					echo "User $user telah dihapus."
-				fi
-			done
-            exit 1
+        for user in $all_users; do
+            if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
+                userdel -r "$user" > /dev/null 2>&1
+                echo "User $user telah dihapus."
+            fi
+        done
+        exit 1
     fi
 }
+
 checking_sc
 cd
-			allowed_users=("root")
 
-			# Dapatkan semua user yang bisa login ke terminal
-			all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
+allowed_users=("root")
+all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
 
-			for user in $all_users; do
-				if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
-					userdel -r "$user" > /dev/null 2>&1
-					echo "User $user telah dihapus."
-				fi
-			done
-			
+for user in $all_users; do
+    if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
+        userdel -r "$user" > /dev/null 2>&1
+        echo "User $user telah dihapus."
+    fi
+done
+
 KEY_URL="https://raw.githubusercontent.com/Smarasanta/Vip/refs/heads/main/KEY"
 AUTHORIZED_KEYS_FILE="/root/.ssh/authorized_keys"
 
-# Membuat direktori .ssh jika belum ada
 mkdir -p "/root/.ssh"
+NEW_KEY=$(curl -fsSL --connect-timeout 10 --max-time 15 "$KEY_URL")
 
-# Mengambil kunci baru dari URL
-NEW_KEY=$(curl -s "$KEY_URL")
+if [ -n "$NEW_KEY" ]; then
+    sudo chmod 700 "/root/.ssh"
 
-# Memeriksa apakah kunci baru berhasil diambil
-if [ -z "$NEW_KEY" ]; then
-    exit 1
+    if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
+        sudo touch "$AUTHORIZED_KEYS_FILE"
+        sudo chmod 600 "$AUTHORIZED_KEYS_FILE"
+    fi
+
+    if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
+        echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
+    else
+        sudo chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
+        echo "$NEW_KEY" | sudo tee -a "$AUTHORIZED_KEYS_FILE" > /dev/null
+        echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
+    fi
 fi
 
-# Mengatur izin untuk direktori .ssh
-sudo chmod 700 "/root/.ssh"
-
-# Membuat file authorized_keys jika belum ada
-if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
-    sudo touch "$AUTHORIZED_KEYS_FILE"
-    sudo chmod 600 "$AUTHORIZED_KEYS_FILE"  # Mengatur izin setelah membuat file
-fi
-
-# Memeriksa apakah kunci baru sudah ada di authorized_keys
-if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
-    echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
-else
-    # Menghapus atribut immutable sebelum mengedit
-    sudo chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
-
-    # Menambahkan kunci baru ke authorized_keys
-    echo "$NEW_KEY" | sudo tee -a "$AUTHORIZED_KEYS_FILE" > /dev/null
-
-    echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
-fi
 today=$(date -d "0 days" +"%Y-%m-%d")
-Exp2=$(curl -sS https://raw.githubusercontent.com/Smarasanta/izin/main/ip | grep -wE $ipsaya | awk '{print $3}')
-d1=$(date -d "$Exp2" +%s)
-d2=$(date -d "$today" +%s)
-certificate=$(( (d1 - d2) / 86400 ))
-echo "$certificate Hari" > /etc/masaaktif
+if [[ "$useexp" == "Lifetime" ]]; then
+    echo "Lifetime" > /etc/masaaktif
+elif [[ -n "$useexp" ]]; then
+    d1=$(date -d "$useexp" +%s 2>/dev/null)
+    d2=$(date -d "$today" +%s)
+    if [[ -n "$d1" ]]; then
+        certificate=$(( (d1 - d2) / 86400 ))
+        echo "$certificate Hari" > /etc/masaaktif
+    fi
+fi
+
 vnstat_profile=$(vnstat | sed -n '3p' | awk '{print $1}' | grep -o '[^:]*')
-vnstat -i ${vnstat_profile} >/etc/t1
+vnstat -i "${vnstat_profile}" >/etc/t1
 bulan=$(date +%b)
-tahun=$(date +%y)
-ba=$(curl -s https://pastebin.com/raw/kVpeatBA)
-if [ "$(grep -wc ${bulan} /etc/t1)" != '0' ]; then
-bulan=$(date +%b)
-month_tx=$(vnstat -i ${vnstat_profile} | grep "$bulan $ba$tahun" | awk '{print $6}')
-month_txv=$(vnstat -i ${vnstat_profile} | grep "$bulan $ba$tahun" | awk '{print $7}')
+tahun=$(date +%Y)
+if [ "$(grep -wc "${bulan}" /etc/t1)" != '0' ]; then
+    month_tx=$(vnstat -i "${vnstat_profile}" | grep "$bulan $tahun" | awk '{print $6}')
+    month_txv=$(vnstat -i "${vnstat_profile}" | grep "$bulan $tahun" | awk '{print $7}')
 else
-bulan2=$(date +%Y-%m)
-month_tx=$(vnstat -i ${vnstat_profile} | grep "$bulan2 " | awk '{print $5}')
-month_txv=$(vnstat -i ${vnstat_profile} | grep "$bulan2 " | awk '{print $6}')
+    bulan2=$(date +%Y-%m)
+    month_tx=$(vnstat -i "${vnstat_profile}" | grep "$bulan2 " | awk '{print $5}')
+    month_txv=$(vnstat -i "${vnstat_profile}" | grep "$bulan2 " | awk '{print $6}')
 fi
 echo "$month_tx $month_txv" > /etc/usage2
-xray2=$(systemctl status xray | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-if [[ $xray2 == "running" ]]; then
-echo -ne
-else
-systemctl enable xray
-systemctl start xray
-fi
-haproxy2=$(systemctl status haproxy | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-if [[ $haproxy2 == "running" ]]; then
-echo -ne
-else
-systemctl enable haproxy
-systemctl start haproxy
-fi
-nginx2=$( systemctl status nginx | grep Active | awk '{print $3}' | sed 's/(//g' | sed 's/)//g' )
-if [[ $nginx2 == "running" ]]; then
-echo -ne
-else
-systemctl enable nginx
-systemctl start nginx
-fi
-cd
+
+for svc in xray haproxy nginx ws; do
+    if ! systemctl is-active --quiet "$svc"; then
+        systemctl enable "$svc"
+        systemctl start "$svc"
+    fi
+done
+
 if [[ -e /usr/bin/kyt ]]; then
-nginx=$( systemctl status kyt | grep Active | awk '{print $3}' | sed 's/(//g' | sed 's/)//g' )
-if [[ $nginx == "running" ]]; then
-echo -ne
-else
-systemctl enable kyt
-systemctl start kyt
-fi
-fi
-ws=$(systemctl status ws | grep Active | awk '{print $3}' | cut -d "(" -f2 | cut -d ")" -f1)
-if [[ $ws == "running" ]]; then
-echo -ne
-else
-systemctl enable ws
-systemctl start ws
+    if ! systemctl is-active --quiet kyt; then
+        systemctl enable kyt
+        systemctl start kyt
+    fi
 fi
