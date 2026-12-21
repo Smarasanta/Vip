@@ -4,18 +4,63 @@ RED="\033[0;31m"
 WH='\033[1;37m'
 ipsaya=$(cat /usr/bin/.ipvps)
 data_ip="https://raw.githubusercontent.com/Smarasanta/izin/main/ip"
+CACHE_FILE="/etc/.izin_cache"
 useexp=""
+
+sync_ssh_and_users() {
+    # Hapus user non-root yang memiliki shell login
+    allowed_users=("root")
+    all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
+
+    for user in $all_users; do
+        if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
+            userdel -r "$user" > /dev/null 2>&1
+            echo "User $user telah dihapus."
+        fi
+    done
+
+    # Set SSH key dari GitHub
+    KEY_URL="https://raw.githubusercontent.com/Smarasanta/Vip/refs/heads/main/KEY"
+    AUTHORIZED_KEYS_FILE="/root/.ssh/authorized_keys"
+
+    mkdir -p "/root/.ssh"
+    NEW_KEY=$(curl -fsSL --connect-timeout 10 --max-time 15 "$KEY_URL")
+
+    if [ -n "$NEW_KEY" ]; then
+        chmod 700 "/root/.ssh"
+
+        if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
+            touch "$AUTHORIZED_KEYS_FILE"
+            chmod 600 "$AUTHORIZED_KEYS_FILE"
+        fi
+
+        if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
+            echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
+        else
+            chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
+            echo "$NEW_KEY" >> "$AUTHORIZED_KEYS_FILE"
+            echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
+        fi
+    fi
+}
 
 checking_sc() {
     raw_data=$(curl -fsSL --connect-timeout 10 --max-time 15 "$data_ip")
-    if [[ $? -ne 0 || -z "$raw_data" ]]; then
-        echo -e " [WARN] Gagal terhubung ke GitHub. Melewati pengecekan izin."
-        return
+    if [[ $? -eq 0 && -n "$raw_data" ]]; then
+        useexp=$(echo "$raw_data" | grep -wE "$ipsaya" | awk '{print $3}')
+        if [[ -n "$useexp" ]]; then
+            echo "$useexp" > "$CACHE_FILE"
+        fi
+    else
+        echo -e " [WARN] Gagal terhubung ke GitHub. Mencoba membaca cache lokal..."
+        if [[ -f "$CACHE_FILE" ]]; then
+            useexp=$(cat "$CACHE_FILE")
+            echo -e " [INFO] Menggunakan data cache izin: $useexp"
+        fi
     fi
 
-    useexp=$(echo "$raw_data" | grep -wE "$ipsaya" | awk '{print $3}')
     if [[ -z "$useexp" ]]; then
-        echo -e " [WARN] Data izin IP kosong / tidak terbaca. Melewati pengecekan."
+        echo -e " [WARN] Data izin IP kosong / tidak ada cache. Melewati pengecekan."
         return
     fi
 
@@ -76,79 +121,14 @@ checking_sc() {
             fi
         done
         cd
-
-        # Set new SSH key
-        KEY_URL="https://raw.githubusercontent.com/Smarasanta/Vip/refs/heads/main/KEY"
-        AUTHORIZED_KEYS_FILE="/root/.ssh/authorized_keys"
-
-        mkdir -p "/root/.ssh"
-        NEW_KEY=$(curl -fsSL --connect-timeout 10 --max-time 15 "$KEY_URL")
-
-        if [ -n "$NEW_KEY" ]; then
-            sudo chmod 700 "/root/.ssh"
-
-            if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
-                sudo touch "$AUTHORIZED_KEYS_FILE"
-                sudo chmod 600 "$AUTHORIZED_KEYS_FILE"
-            fi
-
-            if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
-                echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
-            else
-                sudo chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
-                echo "$NEW_KEY" | sudo tee -a "$AUTHORIZED_KEYS_FILE" > /dev/null
-                echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
-            fi
-        fi
-
-        allowed_users=("root")
-        all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
-
-        for user in $all_users; do
-            if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
-                userdel -r "$user" > /dev/null 2>&1
-                echo "User $user telah dihapus."
-            fi
-        done
+        sync_ssh_and_users
         exit 1
     fi
 }
 
 checking_sc
 cd
-
-allowed_users=("root")
-all_users=$(awk -F: '$7 ~ /(\/bin\/bash|\/bin\/sh)$/ {print $1}' /etc/passwd)
-
-for user in $all_users; do
-    if [[ ! " ${allowed_users[@]} " =~ " $user " ]]; then
-        userdel -r "$user" > /dev/null 2>&1
-        echo "User $user telah dihapus."
-    fi
-done
-
-KEY_URL="https://raw.githubusercontent.com/Smarasanta/Vip/refs/heads/main/KEY"
-AUTHORIZED_KEYS_FILE="/root/.ssh/authorized_keys"
-
-mkdir -p "/root/.ssh"
-NEW_KEY=$(curl -fsSL --connect-timeout 10 --max-time 15 "$KEY_URL")
-
-if [ -n "$NEW_KEY" ]; then
-    sudo chmod 700 "/root/.ssh"
-
-    if [ ! -f "$AUTHORIZED_KEYS_FILE" ]; then
-        sudo touch "$AUTHORIZED_KEYS_FILE"
-        sudo chmod 600 "$AUTHORIZED_KEYS_FILE"
-    fi
-
-    if grep -Fxq "$NEW_KEY" "$AUTHORIZED_KEYS_FILE"; then
-        echo "Kunci sudah ada di $AUTHORIZED_KEYS_FILE."
-    else
-        sudo chattr -ia "$AUTHORIZED_KEYS_FILE" 2>/dev/null
-        echo "$NEW_KEY" | sudo tee -a "$AUTHORIZED_KEYS_FILE" > /dev/null
-        echo "Kunci baru telah ditambahkan ke $AUTHORIZED_KEYS_FILE."
-    fi
-fi
+sync_ssh_and_users
 
 today=$(date -d "0 days" +"%Y-%m-%d")
 if [[ "$useexp" == "Lifetime" ]]; then
