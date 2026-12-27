@@ -237,6 +237,8 @@ fi
 function base_package() {
 clear
 print_install "Menginstall Packet Yang Dibutuhkan"
+# Stop nginx sementara biar port 80 bebas saat apt install menarik apache2 (ikut dependency)
+systemctl stop nginx >/dev/null 2>&1
 apt install at -y
 apt install zip pwgen openssl socat cron bash-completion -y
 apt install figlet -y
@@ -262,6 +264,7 @@ apt-get -y install \
   zlib1g-dev python3-full shc build-essential nodejs nginx php \
   php-fpm php-cli php-mysql p7zip-full squid libcurl4-openssl-dev lsb-release
 apt purge -y apache2 stunnel4 stunnel
+systemctl start nginx >/dev/null 2>&1
 sudo systemctl enable chrony --now
 chronyc sourcestats -v
 chronyc tracking -v
@@ -594,7 +597,10 @@ function ins_SSHD(){
 clear
 print_install "Memasang SSHD"
 sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/g' /etc/ssh/sshd_config
-for p in 22 200 500 2223 51443 58080; do
+# Pastikan baris "Port 22" aktif (bukan #Port 22 bawaan default)
+sed -i 's/^#\s*Port 22\s*$/Port 22/' /etc/ssh/sshd_config
+grep -qxF "Port 22" /etc/ssh/sshd_config || echo "Port 22" >> /etc/ssh/sshd_config
+for p in 200 500 2223 51443 58080; do
   grep -qxF "Port $p" /etc/ssh/sshd_config || sed -i "/^Port 22$/a Port $p" /etc/ssh/sshd_config
 done
 echo "Banner /etc/issue.net" >>/etc/ssh/sshd_config
@@ -960,7 +966,7 @@ fun_bar() {
         [[ -e $HOME/fim ]] && rm -f $HOME/fim
 
         # Jalankan perintah di background dan log output
-        { ${CMD[0]} -y; ${CMD[1]} -y; } >> $HOME/output.log 2>&1
+        { ${CMD[0]} -y; [[ -n "${CMD[1]}" ]] && ${CMD[1]} -y; } >> $HOME/output.log 2>&1
 
         # Buat file fim untuk menandakan selesai
         touch $HOME/fim
