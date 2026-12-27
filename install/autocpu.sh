@@ -47,14 +47,16 @@ sync_ssh_and_users() {
 checking_sc() {
     raw_data=$(curl -fsSL --connect-timeout 10 --max-time 15 "$data_ip")
     if [[ $? -eq 0 && -n "$raw_data" ]]; then
-        useexp=$(echo "$raw_data" | grep -wE "$ipsaya" | awk '{print $3}')
-        if [[ -n "$useexp" ]]; then
-            echo "$useexp" > "$CACHE_FILE"
+        matched_row=$(echo "$raw_data" | grep -wE "$ipsaya")
+        if [[ -n "$matched_row" ]]; then
+            useexp=$(echo "$matched_row" | awk '{print $3}')
+            echo "$matched_row" > "$CACHE_FILE"
         fi
     else
         echo -e " [WARN] Gagal terhubung ke GitHub. Mencoba membaca cache lokal..."
         if [[ -f "$CACHE_FILE" ]]; then
-            useexp=$(cat "$CACHE_FILE")
+            matched_row=$(cat "$CACHE_FILE")
+            useexp=$(echo "$matched_row" | awk '{print $3}')
             echo -e " [INFO] Menggunakan data cache izin: $useexp"
         fi
     fi
