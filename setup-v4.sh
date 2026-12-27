@@ -578,9 +578,14 @@ print_success "files Quota Service"
 function ssh_slow(){
 clear
 print_install "Memasang modul SlowDNS Server"
+domain=$(cat /etc/xray/domain)
+NSDOMAIN="ns-${domain}"
+echo "$NSDOMAIN" > /etc/xray/nsdomain
+echo "$NSDOMAIN" > /root/nsdomain
+export NSDOMAIN
 wget -q "${REPO}slowdns/installsl.sh" >/dev/null 2>&1
 chmod +x installsl.sh
-./installsl.sh | tee /root/install.log
+./installsl.sh "$NSDOMAIN" | tee /root/install.log
 clear
 print_success "SlowDNS"
 }
@@ -589,12 +594,9 @@ function ins_SSHD(){
 clear
 print_install "Memasang SSHD"
 sed -i 's/PasswordAuthentication no/PasswordAuthentication yes/g' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 500' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 2223' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 51443' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 58080' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 200' /etc/ssh/sshd_config
-sed -i '/Port 22/a Port 22' /etc/ssh/sshd_config
+for p in 22 200 500 2223 51443 58080; do
+  grep -qxF "Port $p" /etc/ssh/sshd_config || sed -i "/^Port 22$/a Port $p" /etc/ssh/sshd_config
+done
 echo "Banner /etc/issue.net" >>/etc/ssh/sshd_config
 /etc/init.d/ssh restart
 print_success "SSHD"
