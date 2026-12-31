@@ -3,6 +3,21 @@ mkdir -p /etc/iptables
 interface=$(ip -4 route ls | grep default | grep -Po '(?<=dev )(\S+)' | head -1)
 [[ -z "$interface" ]] && interface=$(ip -o link show | awk -F': ' '{print $2}' | grep -v lo | head -1)
 
+# 1. Pastikan modul nf_conntrack aktif sebelum sysctl & iptables
+echo "nf_conntrack" > /etc/modules-load.d/nf_conntrack.conf
+modprobe nf_conntrack 2>/dev/null || true
+
+# 2. Terapkan limit conntrack yang aman (anti table full saat jam ramai)
+cat >/etc/sysctl.d/99-conntrack.conf <<-END
+net.netfilter.nf_conntrack_max = 65536
+net.netfilter.nf_conntrack_tcp_timeout_established = 1800
+net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30
+net.netfilter.nf_conntrack_tcp_timeout_fin_wait = 30
+net.netfilter.nf_conntrack_tcp_timeout_close_wait = 30
+net.ipv4.tcp_tw_reuse = 1
+END
+sysctl --system >/dev/null 2>&1 || true
+
 cat >/etc/iptables/rules.v4 <<-END
 *filter
 :INPUT ACCEPT [0:0]
@@ -24,11 +39,13 @@ cat >/etc/iptables/rules.v4 <<-END
 -A INPUT -p tcp -m tcp --dport 3128 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 1194 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 443 -j ACCEPT
+-A INPUT -p tcp -m tcp --dport 143 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 109 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 169 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 88 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 80 -j ACCEPT
 -A INPUT -p tcp -m tcp --dport 68 -j ACCEPT
+-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT
 -A INPUT -p udp -m udp --dport 53 -j ACCEPT
 -A INPUT -p udp -m udp --dport 2200 -j ACCEPT
 -A INPUT -p udp -m udp --dport 2100 -j ACCEPT
@@ -43,6 +60,8 @@ COMMIT
 :POSTROUTING ACCEPT [0:0]
 :OUTPUT ACCEPT [0:0]
 -A PREROUTING -i $interface -p udp -m udp --dport 53 -j REDIRECT --to-ports 5300
+-A POSTROUTING -s 10.6.0.0/24 -o $interface -j MASQUERADE
+-A POSTROUTING -s 10.7.0.0/24 -o $interface -j MASQUERADE
 -A POSTROUTING -s 10.8.0.0/24 -o $interface -j MASQUERADE
 -A POSTROUTING -s 20.8.0.0/24 -o $interface -j MASQUERADE
 COMMIT
