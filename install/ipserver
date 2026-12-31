@@ -3,13 +3,27 @@ mkdir -p /etc/iptables
 interface=$(ip -4 route ls | grep default | grep -Po '(?<=dev )(\S+)' | head -1)
 [[ -z "$interface" ]] && interface=$(ip -o link show | awk -F': ' '{print $2}' | grep -v lo | head -1)
 
-# 1. Pastikan modul nf_conntrack aktif sebelum sysctl & iptables
+# 1. Pastikan modul nf_conntrack dimuat lebih dulu saat boot
 echo "nf_conntrack" > /etc/modules-load.d/nf_conntrack.conf
 modprobe nf_conntrack 2>/dev/null || true
 
-# 2. Terapkan limit conntrack yang aman (anti table full saat jam ramai)
+# 2. Tentukan limit conntrack otomatis sesuai kapasitas RAM VPS
+TOTAL_RAM_MB=$(free -m | awk '/Mem:/ {print $2}')
+if [ "$TOTAL_RAM_MB" -ge 15000 ]; then
+    CT_MAX=524288
+elif [ "$TOTAL_RAM_MB" -ge 7000 ]; then
+    CT_MAX=262144
+elif [ "$TOTAL_RAM_MB" -ge 3500 ]; then
+    CT_MAX=131072
+elif [ "$TOTAL_RAM_MB" -ge 1800 ]; then
+    CT_MAX=98304
+else
+    CT_MAX=65536
+fi
+
+# 3. Terapkan ke /etc/sysctl.d/99-conntrack.conf
 cat >/etc/sysctl.d/99-conntrack.conf <<-END
-net.netfilter.nf_conntrack_max = 65536
+net.netfilter.nf_conntrack_max = ${CT_MAX}
 net.netfilter.nf_conntrack_tcp_timeout_established = 1800
 net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30
 net.netfilter.nf_conntrack_tcp_timeout_fin_wait = 30
@@ -18,6 +32,7 @@ net.ipv4.tcp_tw_reuse = 1
 END
 sysctl --system >/dev/null 2>&1 || true
 
+# 4. Aturan Firewall & NAT IPv4
 cat >/etc/iptables/rules.v4 <<-END
 *filter
 :INPUT ACCEPT [0:0]
@@ -67,6 +82,7 @@ COMMIT
 COMMIT
 END
 
+# 5. Aturan Firewall IPv6
 cat >/etc/iptables/rules.v6 <<-END
 *filter
 :INPUT ACCEPT [0:0]
